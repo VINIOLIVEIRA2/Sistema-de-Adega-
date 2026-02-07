@@ -1,0 +1,644 @@
+﻿<script>
+  const state = { user: null, cart: [], produtos: [], uiInit: false };
+
+  const $ = (id) => document.getElementById(id);
+
+  function money(n){ return (Number(n)||0).toFixed(2); }
+
+  function renderUser(){
+    $('userLine').textContent = state.user ? `${state.user.nome} (${state.user.perfil}) - ${state.user.email}` : '';
+  }
+
+  function renderProdutos(list){
+    const box = $('prodList');
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = `<div class="muted">Nenhum produto.</div>`;
+      return;
+    }
+    list.forEach(p => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `
+        <div>
+          <div><b>${p.nome}</b> <span class="muted">(${p.categoria || '-'})</span></div>
+          <div class="muted">Preco: R$ ${money(p.preco_venda)} | Estoque: ${p.estoque_atual}</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <input data-qtd class="input" style="width:90px; flex:none;" placeholder="Qtd" />
+          <button class="btn primary">Adicionar</button>
+        </div>
+      `;
+      const qtdInput = el.querySelector('[data-qtd]');
+      qtdInput.placeholder = 'Qtd (Enter)';
+      qtdInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          el.querySelector('button').click();
+        }
+      });
+      el.querySelector('button').onclick = () => {
+        const qtd = Number(qtdInput.value);
+        if (!qtd || qtd <= 0) return alert('Qtd invalida');
+        state.cart.push({ id_produto: p.id_produto, nome: p.nome, qtd, preco: Number(p.preco_venda)||0 });
+        renderCart();
+      };
+      box.appendChild(el);
+    });
+  }
+
+  function renderCart(){
+    const box = $('cart');
+    box.innerHTML = '';
+    let total = 0;
+
+    state.cart.forEach((it, idx) => {
+      total += (Number(it.preco)||0) * (Number(it.qtd)||0);
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `
+        <div>
+          <div><b>${it.nome}</b></div>
+          <div class="muted">Qtd: ${it.qtd} | Unit: R$ ${money(it.preco)}</div>
+        </div>
+        <button class="btn">Remover</button>
+      `;
+      el.querySelector('button').onclick = () => {
+        state.cart.splice(idx, 1);
+        renderCart();
+      };
+      box.appendChild(el);
+    });
+
+    $('total').textContent = money(total);
+  }
+
+  function call_(fn, args){
+    return new Promise((resolve, reject) => {
+      google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(err => reject(err))
+        [fn](...(args||[]));
+    });
+  }
+
+  function downloadBase64(filename, b64){
+    const bytes = atob(b64);
+    const arr = new Uint8Array(bytes.length);
+    for(let i=0;i<bytes.length;i++) arr[i]=bytes.charCodeAt(i);
+    const blob = new Blob([arr], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function bootstrap(){
+    $('authBox').classList.add('hidden');
+    $('app').classList.add('hidden');
+    $('linkBox').classList.add('hidden');
+
+    try{
+      const res = await call_('getBootstrap');
+      if (!res.ok && res.needLink) {
+        $('authMsg').textContent = res.error;
+        $('linkBox').classList.remove('hidden');
+        $('authBox').classList.remove('hidden');
+        return;
+      }
+      if (!res.ok) {
+        $('authMsg').textContent = res.error;
+        $('authBox').classList.remove('hidden');
+        return;
+      }
+      state.user = res.user;
+      renderUser();
+      $('app').classList.remove('hidden');
+      $('pdvMsg').textContent = 'Pronto.';
+      if (!state.uiInit) {
+        initTabs_();
+        state.uiInit = true;
+      }
+      updateAdminUI_();
+      await carregarDashboard();
+      await carregarCaixa();
+      await carregarTop();
+      if (isAdmin_()) {
+        await carregarProdutosAdmin();
+        await carregarClientes();
+      }
+    } catch(e){
+      $('authMsg').textContent = (e && e.message) ? e.message : String(e);
+      $('authBox').classList.remove('hidden');
+    }
+  }
+
+  async function carregarDashboard(){
+    const d = await call_('getDashboard');
+    $('d_total').textContent = money(d.total);
+    $('d_dinheiro').textContent = money(d.dinheiro);
+    $('d_pix').textContent = money(d.pix);
+    $('d_cartao').textContent = money(d.cartao);
+    $('d_fiado').textContent = money(d.fiado);
+    $('d_estoque').textContent = d.estoqueBaixo;
+    $('d_fiado_aberto').textContent = money(d.fiadoAberto);
+  }
+
+  async function carregarCaixa(){
+    const res = await call_('getCaixaDoDia');
+    $('cx_data').textContent = res.hoje;
+    $('cx_status').textContent = res.caixa ? res.caixa.status : 'SEM CAIXA';
+
+    $('cx_total').textContent = money(res.resumo.total);
+    $('cx_din').textContent = money(res.resumo.dinheiro);
+    $('cx_pix').textContent = money(res.resumo.pix);
+    $('cx_car').textContent = money(res.resumo.cartao);
+    $('cx_fia').textContent = money(res.resumo.fiado);
+
+    // Travas simples de UI
+    const status = res.caixa ? String(res.caixa.status).toUpperCase() : '';
+    const aberto = status === 'ABERTO';
+    $('btnAbrirCaixa').disabled = aberto;
+    $('btnFecharCaixa').disabled = !aberto;
+
+    $('cx_msg').textContent = '';
+  }
+
+  async function carregarTop(){
+    const list = await call_('getTopProdutos', [10]);
+    const box = $('topList');
+    box.innerHTML = '';
+    if (!list.length){
+      box.innerHTML = `<div class="muted">Sem dados ainda.</div>`;
+      return;
+    }
+
+    list.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'chip';
+      btn.textContent = `${p.nome} (R$ ${money(p.preco_venda)})`;
+      btn.disabled = (Number(p.estoque_atual)||0) <= 0;
+
+      btn.onclick = () => {
+        state.cart.push({ id_produto: p.id_produto, nome: p.nome, qtd: 1, preco: Number(p.preco_venda)||0 });
+        renderCart();
+      };
+
+      box.appendChild(btn);
+    });
+  }
+
+
+  async function buscarProdutos(){
+    const q = $('qProd').value || '';
+    const list = await call_('listProdutos', [q]);
+    state.produtos = list;
+    renderProdutos(list);
+  }
+
+  async function finalizarVenda(){
+    if (!state.cart.length) {
+      $('pdvMsg').textContent = 'Adicione itens antes de finalizar.';
+      return;
+    }
+    $('pdvMsg').textContent = 'Salvando venda...';
+    const forma = $('pay').value;
+    let id_cliente = $('clienteFiado').value.trim();
+    if (forma !== 'FIADO') {
+      id_cliente = '';
+      $('clienteFiado').value = '';
+    }
+
+    const payload = {
+      itens: state.cart.map(x => ({ id_produto: x.id_produto, qtd: x.qtd })),
+      forma_pagamento: forma,
+      id_cliente: forma === 'FIADO' ? id_cliente : ''
+    };
+
+    try{
+      const res = await call_('criarVenda', [payload]);
+      if (res.ok){
+        state.cart = [];
+        renderCart();
+        $('pdvMsg').textContent = `Venda ${res.id_venda} registrada. Total R$ ${money(res.total)}.`;
+        await buscarProdutos(); // atualizar estoque exibido
+        await carregarDashboard();
+        await carregarCaixa();
+        await carregarTop();
+      }
+    } catch(e){
+      $('pdvMsg').textContent = (e && e.message) ? e.message : String(e);
+    }
+  }
+
+  async function carregarDevedores(){
+    const list = await call_('listClientesDevedores');
+    const box = $('devedores');
+    box.innerHTML = '';
+    if (!list.length){
+      box.innerHTML = `<div class="muted">Ninguem devendo.</div>`;
+      return;
+    }
+    list.forEach(c => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `
+        <div>
+          <div><b>${c.nome}</b> <span class="muted">(${c.telefone || ''})</span></div>
+          <div class="muted">ID: ${c.id_cliente} | Saldo: R$ ${money(c.saldo_fiado)} | Limite: R$ ${money(c.limite_fiado)}</div>
+        </div>
+        <button class="btn">Usar</button>
+      `;
+      el.querySelector('button').onclick = () => {
+        $('clienteFiado').value = c.id_cliente;
+        $('pagCliente').value = c.id_cliente;
+      };
+      box.appendChild(el);
+    });
+  }
+
+  async function registrarPagamento(){
+    const idc = $('pagCliente').value.trim();
+    const val = $('pagValor').value.trim();
+    const obs = $('pagObs').value.trim();
+    $('fiadoMsg').textContent = 'Registrando...';
+
+    try{
+      const res = await call_('registrarPagamentoFiado', [idc, val, obs]);
+      if (res.ok){
+        $('fiadoMsg').textContent = 'Pagamento registrado.';
+        $('pagValor').value = '';
+        $('pagObs').value = '';
+        await carregarDevedores();
+      }
+    } catch(e){
+      $('fiadoMsg').textContent = (e && e.message) ? e.message : String(e);
+    }
+  }
+
+  function clearProdutoForm(){
+    $('p_id').value=''; $('p_nome').value=''; $('p_cat').value='';
+    $('p_preco').value=''; $('p_estoque').value=''; $('p_min').value='';
+  }
+
+  function fillProdutoForm(p){
+    $('p_id').value = p.id_produto;
+    $('p_nome').value = p.nome || '';
+    $('p_cat').value = p.categoria || '';
+    $('p_preco').value = p.preco_venda || '';
+    $('p_estoque').value = p.estoque_atual || '';
+    $('p_min').value = p.estoque_minimo || '';
+  }
+
+  async function carregarProdutosAdmin(){
+    const q = $('qProdAdmin').value || '';
+    const list = await call_('listProdutos', [q]);
+    const box = $('prodAdminList');
+    box.innerHTML = '';
+    list.forEach(p => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `
+        <div>
+          <div><b>${p.nome}</b> <span class="muted">(${p.categoria||'-'})</span></div>
+          <div class="muted">ID: ${p.id_produto} | R$ ${money(p.preco_venda)} | Est: ${p.estoque_atual} | Min: ${p.estoque_minimo}</div>
+        </div>
+        <button class="btn">Editar</button>
+      `;
+      el.querySelector('button').onclick = () => fillProdutoForm(p);
+      box.appendChild(el);
+    });
+  }
+
+  async function salvarProdutoAdmin(){
+    try{
+      $('prodMsg').textContent = 'Salvando...';
+      const id = $('p_id').value.trim();
+      const payload = {
+        nome: $('p_nome').value,
+        categoria: $('p_cat').value,
+        preco_venda: $('p_preco').value,
+        estoque_atual: $('p_estoque').value,
+        estoque_minimo: $('p_min').value,
+        custo: 0
+      };
+
+      if (!id){
+        await call_('createProduto', [payload]);
+        $('prodMsg').textContent = 'Produto criado.';
+      } else {
+        await call_('updateProduto', [id, {
+          nome: String(payload.nome||'').trim(),
+          categoria: String(payload.categoria||'').trim(),
+          preco_venda: Number(payload.preco_venda)||0,
+          estoque_atual: Number(payload.estoque_atual)||0,
+          estoque_minimo: Number(payload.estoque_minimo)||0
+        }]);
+        $('prodMsg').textContent = 'Produto atualizado.';
+      }
+
+      clearProdutoForm();
+      await buscarProdutos();
+      await carregarProdutosAdmin();
+      await carregarDashboard();
+      await carregarCaixa();
+    }catch(e){
+      $('prodMsg').textContent = e.message || String(e);
+    }
+  }
+
+  async function ajustarEstoqueAdmin(){
+    try{
+      $('prodMsg').textContent = 'Aplicando ajuste...';
+      await call_('ajusteEstoque', [ $('aj_id').value, $('aj_qtd').value, $('aj_motivo').value ]);
+      $('prodMsg').textContent = 'Ajuste aplicado.';
+      $('aj_id').value=''; $('aj_qtd').value=''; $('aj_motivo').value='';
+      await buscarProdutos();
+      await carregarProdutosAdmin();
+      await carregarDashboard();
+    }catch(e){
+      $('prodMsg').textContent = e.message || String(e);
+    }
+  }
+
+  function clearClienteForm(){
+    $('c_id').value=''; $('c_nome').value=''; $('c_tel').value='';
+    $('c_lim').value=''; $('c_end').value='';
+  }
+
+  function fillClienteForm(c){
+    $('c_id').value = c.id_cliente;
+    $('c_nome').value = c.nome || '';
+    $('c_tel').value = c.telefone || '';
+    $('c_lim').value = c.limite_fiado || '';
+    $('c_end').value = c.endereco || '';
+  }
+
+  async function carregarClientes(){
+    const q = $('qCli').value || '';
+    const list = await call_('listClientes', [q]);
+    const box = $('cliList');
+    box.innerHTML = '';
+    list.forEach(c => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `
+        <div>
+          <div><b>${c.nome}</b> <span class="muted">${c.telefone||''}</span></div>
+          <div class="muted">ID: ${c.id_cliente} | Limite: R$ ${money(c.limite_fiado)}</div>
+        </div>
+        <button class="btn">Editar</button>
+      `;
+      el.querySelector('button').onclick = () => fillClienteForm(c);
+      box.appendChild(el);
+    });
+  }
+
+  async function salvarClienteAdmin(){
+    try{
+      $('cliMsg').textContent = 'Salvando...';
+      const id = $('c_id').value.trim();
+      const payload = {
+        nome: $('c_nome').value,
+        telefone: $('c_tel').value,
+        endereco: $('c_end').value,
+        limite_fiado: $('c_lim').value
+      };
+
+      if (!id){
+        await call_('createCliente', [payload]);
+        $('cliMsg').textContent = 'Cliente criado.';
+      } else {
+        await call_('updateCliente', [id, {
+          nome: String(payload.nome||'').trim(),
+          telefone: String(payload.telefone||'').trim(),
+          endereco: String(payload.endereco||'').trim(),
+          limite_fiado: Number(payload.limite_fiado)||0
+        }]);
+        $('cliMsg').textContent = 'Cliente atualizado.';
+      }
+
+      clearClienteForm();
+      await carregarClientes();
+    }catch(e){
+      $('cliMsg').textContent = e.message || String(e);
+    }
+  }
+
+  function isAdmin_() {
+    return state.user && String(state.user.perfil).toUpperCase() === 'ADMIN';
+  }
+
+  function updateAdminUI_() {
+    const admin = isAdmin_();
+    document.querySelectorAll('.admin-only').forEach(el => {
+      if (admin) el.classList.remove('hidden');
+      else el.classList.add('hidden');
+    });
+    if (!admin) setTab_('pdv');
+  }
+
+  function initTabs_() {
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => setTab_(btn.getAttribute('data-tab'));
+    });
+    setTab_('pdv');
+  }
+
+  function setTab_(name) {
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    const panel = document.getElementById('tab-' + name);
+    const btn = document.querySelector(`.tab-btn[data-tab=\"${name}\"]`);
+    if (panel) panel.classList.remove('hidden');
+    if (btn) btn.classList.add('active');
+  }
+
+  $('btnReload').onclick = bootstrap;
+  $('btnBuscar').onclick = buscarProdutos;
+  $('btnFinalizar').onclick = finalizarVenda;
+  $('btnDevedores').onclick = carregarDevedores;
+  $('btnPagar').onclick = registrarPagamento;
+  $('pay').onchange = () => {
+    if ($('pay').value !== 'FIADO') $('clienteFiado').value = '';
+  };
+  $('btnSalvarProduto').onclick = salvarProdutoAdmin;
+  $('btnNovoProduto').onclick = clearProdutoForm;
+  $('btnBuscarAdmin').onclick = carregarProdutosAdmin;
+  $('btnAjustar').onclick = ajustarEstoqueAdmin;
+  $('btnSalvarCliente').onclick = salvarClienteAdmin;
+  $('btnNovoCliente').onclick = clearClienteForm;
+  $('btnBuscarCli').onclick = carregarClientes;
+  $('btnRelVendas').onclick = async () => {
+    try{
+      $('rv_msg').textContent = 'Gerando...';
+      const ini = $('r_ini').value.trim();
+      const fim = $('r_fim').value.trim();
+      const res = await call_('relatorioVendas', [ini + 'T00:00:00', fim + 'T23:59:59']);
+      $('rv_total').textContent = money(res.total);
+      $('rv_din').textContent = money(res.din);
+      $('rv_pix').textContent = money(res.pix);
+      $('rv_car').textContent = money(res.car);
+      $('rv_fia').textContent = money(res.fia);
+      $('rv_cnt').textContent = res.count;
+      $('rv_msg').textContent = 'OK';
+    }catch(e){
+      $('rv_msg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnRelFiado').onclick = async () => {
+    const res = await call_('relatorioFiadoAberto');
+    $('rf_total').textContent = money(res.total);
+    const box = $('rf_list');
+    box.innerHTML = '';
+    res.lista.forEach(c=>{
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `<div><b>${c.nome}</b> <span class="muted">${c.telefone||''}</span><div class="muted">ID: ${c.id_cliente} | Limite: R$ ${money(c.limite)}</div></div><div>R$ ${money(c.saldo)}</div>`;
+      box.appendChild(el);
+    });
+  };
+
+  $('btnRelEstoque').onclick = async () => {
+    const res = await call_('relatorioEstoqueBaixo');
+    $('re_cnt').textContent = res.count;
+    const box = $('re_list');
+    box.innerHTML = '';
+    res.produtos.forEach(p=>{
+      const el = document.createElement('div');
+      el.className = 'item';
+      el.innerHTML = `<div><b>${p.nome}</b> <span class="muted">(${p.categoria||'-'})</span><div class="muted">ID: ${p.id_produto}</div></div><div>Est: ${p.estoque_atual} | Min: ${p.estoque_minimo}</div>`;
+      box.appendChild(el);
+    });
+  };
+
+  $('btnExpVendas').onclick = async () => {
+    const ini = $('r_ini').value.trim();
+    const fim = $('r_fim').value.trim();
+    const res = await call_('exportRelatorioVendasCsv', [ini + 'T00:00:00', fim + 'T23:59:59']);
+    downloadBase64(res.filename, res.data);
+  };
+
+  $('btnExpFiado').onclick = async () => {
+    const res = await call_('exportRelatorioFiadoCsv');
+    downloadBase64(res.filename, res.data);
+  };
+
+  $('btnBackup').onclick = async () => {
+    try{
+      $('bkMsg').textContent = 'Fazendo backup...';
+      const r = await call_('backupDb');
+      $('bkMsg').textContent = 'Backup OK: ' + r.name;
+    }catch(e){
+      $('bkMsg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnAutoBackup').onclick = async () => {
+    try{
+      $('bkMsg').textContent = 'Ativando backup diario...';
+      await call_('setupDailyBackupTrigger');
+      $('bkMsg').textContent = 'Backup diario ativado (02:00).';
+    }catch(e){
+      $('bkMsg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnLogs').onclick = async () => {
+    try{
+      $('logMsg').textContent = 'Carregando...';
+      const lim = $('logLim').value;
+      const list = await call_('listLogs', [lim]);
+      const box = $('logList');
+      box.innerHTML = '';
+      list.forEach(l=>{
+        const el = document.createElement('div');
+        el.className = 'item';
+        el.innerHTML = `
+          <div>
+            <div><b>${l.acao}</b> <span class="muted">${l.entidade||''} ${l.referencia||''}</span></div>
+            <div class="muted">${l.data_hora} | ${l.email||''}</div>
+            <div class="muted">${(l.detalhe||'').toString().slice(0,200)}</div>
+          </div>
+        `;
+        box.appendChild(el);
+      });
+      $('logMsg').textContent = 'OK';
+    }catch(e){
+      $('logMsg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnExpLogs').onclick = async () => {
+    const lim = $('logLim').value;
+    const res = await call_('exportLogsCsv', [lim]);
+    downloadBase64(res.filename, res.data);
+  };
+  $('btnAbrirCaixa').onclick = async () => {
+    try{
+      $('cx_msg').textContent = 'Abrindo...';
+      await call_('abrirCaixa', [ $('cx_abertura').value ]);
+      $('cx_abertura').value = '';
+      await carregarCaixa();
+      $('cx_msg').textContent = 'Caixa ABERTO.';
+    }catch(e){
+      $('cx_msg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnFecharCaixa').onclick = async () => {
+    try{
+      if (!confirm('Confirmar fechamento do caixa?')) return;
+      $('cx_msg').textContent = 'Fechando...';
+      await call_('fecharCaixa', [ $('cx_fechamento').value, $('cx_obs').value ]);
+      $('cx_fechamento').value = '';
+      $('cx_obs').value = '';
+      await carregarCaixa();
+      $('cx_msg').textContent = 'Caixa FECHADO.';
+    }catch(e){
+      $('cx_msg').textContent = e.message || String(e);
+    }
+  };
+
+  $('btnLink').onclick = async () => {
+    try {
+      await call_('linkEmail', [ $('linkEmail').value ]);
+      await bootstrap();
+    } catch(e) {
+      $('authMsg').textContent = e.message || String(e);
+    }
+  };
+
+  function isInInput(el){
+    return el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA');
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (isInInput(document.activeElement)) {
+      // Allow native behavior inside inputs, except shortcuts below.
+    }
+
+    if (e.ctrlKey && e.key === 'Enter') {
+      e.preventDefault();
+      const btn = document.getElementById('btnFinalizar');
+      if (btn && !btn.disabled) btn.click();
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (state.cart && state.cart.length) {
+        if (confirm('Limpar carrinho?')) {
+          state.cart = [];
+          renderCart();
+        }
+      }
+      return;
+    }
+  });
+
+  bootstrap();
+</script>

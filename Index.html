@@ -1,0 +1,257 @@
+﻿<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <?!= include('styles'); ?>
+  </head>
+  <body>
+    <div class="container">
+      <header class="topbar">
+        <div>
+          <h1>Sistema Adega</h1>
+          <div id="userLine" class="muted"></div>
+        </div>
+        <button id="btnReload" class="btn">Atualizar</button>
+      </header>
+
+      <section id="authBox" class="card hidden">
+        <h2>Acesso</h2>
+        <p id="authMsg" class="danger"></p>
+
+        <div id="linkBox" class="hidden">
+          <input id="linkEmail" class="input" placeholder="Seu e-mail (Gmail)" />
+          <button id="btnLink" class="btn primary">Vincular</button>
+        </div>
+      </section>
+
+      <section id="app" class="hidden">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="pdv">PDV</button>
+          <button class="tab-btn" data-tab="caixa">Caixa</button>
+          <button class="tab-btn admin-only" data-tab="cadastros">Cadastros</button>
+          <button class="tab-btn admin-only" data-tab="relatorios">Relatorios</button>
+          <button class="tab-btn admin-only" data-tab="logs">Logs</button>
+        </div>
+
+        <div id="tab-pdv" class="tab-panel grid">
+          <div class="card">
+            <h2>Dashboard (Hoje)</h2>
+            <div class="grid">
+              <div class="item">Total: R$ <span id="d_total">0</span></div>
+              <div class="item">Dinheiro: R$ <span id="d_dinheiro">0</span></div>
+              <div class="item">Pix: R$ <span id="d_pix">0</span></div>
+              <div class="item">Cartao: R$ <span id="d_cartao">0</span></div>
+              <div class="item">Fiado hoje: R$ <span id="d_fiado">0</span></div>
+              <div class="item">Estoque baixo: <span id="d_estoque">0</span></div>
+              <div class="item">Fiado em aberto: R$ <span id="d_fiado_aberto">0</span></div>
+            </div>
+            <div class="row admin-only">
+              <button id="btnBackup" class="btn">Backup agora</button>
+              <button id="btnAutoBackup" class="btn">Ativar backup diario</button>
+            </div>
+            <p id="bkMsg" class="muted admin-only"></p>
+          </div>
+
+          <div class="card">
+            <h2>PDV (Venda)</h2>
+          <div class="row">
+            <input id="qProd" class="input" placeholder="Buscar produto..." />
+            <button class="btn" id="btnBuscar">Buscar</button>
+          </div>
+
+          <h3>Itens rapidos (Top 10)</h3>
+          <div id="topList" class="chips"></div>
+
+          <div id="prodList" class="list"></div>
+
+            <h3>Carrinho</h3>
+            <div id="cart" class="list"></div>
+
+            <div class="row">
+              <select id="pay" class="input">
+                <option value="DINHEIRO">Dinheiro</option>
+                <option value="PIX">Pix</option>
+                <option value="CARTAO">Cartao</option>
+                <option value="FIADO">Fiado</option>
+              </select>
+
+              <input id="clienteFiado" class="input" placeholder="ID Cliente (fiado)" />
+            </div>
+
+            <div class="row">
+              <div class="total">Total: R$ <span id="total">0.00</span></div>
+              <button class="btn primary" id="btnFinalizar">Finalizar venda</button>
+            </div>
+
+            <p id="pdvMsg" class="muted"></p>
+          </div>
+
+          <div class="card">
+            <h2>Fiado (Devedores)</h2>
+            <button class="btn" id="btnDevedores">Carregar</button>
+            <div id="devedores" class="list"></div>
+
+            <h3>Registrar pagamento</h3>
+            <div class="row">
+              <input id="pagCliente" class="input" placeholder="ID Cliente" />
+              <input id="pagValor" class="input" placeholder="Valor" />
+            </div>
+            <input id="pagObs" class="input" placeholder="Obs (opcional)" />
+            <button class="btn primary" id="btnPagar">Registrar</button>
+            <p id="fiadoMsg" class="muted"></p>
+          </div>
+        </div>
+
+        <div id="tab-caixa" class="tab-panel grid hidden">
+          <div class="card">
+            <h2>Caixa do Dia</h2>
+
+            <div class="row">
+              <div class="muted">Status: <b id="cx_status">-</b> | Data: <b id="cx_data">-</b></div>
+            </div>
+
+            <div class="row admin-only">
+              <input id="cx_abertura" class="input" placeholder="Abertura (R$)" />
+              <button id="btnAbrirCaixa" class="btn primary">Abrir Caixa</button>
+            </div>
+
+            <div class="row admin-only">
+              <input id="cx_fechamento" class="input" placeholder="Fechamento (R$)" />
+              <button id="btnFecharCaixa" class="btn primary">Fechar Caixa</button>
+            </div>
+
+            <input id="cx_obs" class="input admin-only" placeholder="Observacao (opcional)" />
+
+            <div class="list">
+              <div class="item"><div>Total vendas</div><div>R$ <span id="cx_total">0.00</span></div></div>
+              <div class="item"><div>Dinheiro</div><div>R$ <span id="cx_din">0.00</span></div></div>
+              <div class="item"><div>Pix</div><div>R$ <span id="cx_pix">0.00</span></div></div>
+              <div class="item"><div>Cartao</div><div>R$ <span id="cx_car">0.00</span></div></div>
+              <div class="item"><div>Fiado</div><div>R$ <span id="cx_fia">0.00</span></div></div>
+            </div>
+
+            <p id="cx_msg" class="muted admin-only"></p>
+          </div>
+        </div>
+
+        <div id="tab-cadastros" class="tab-panel grid hidden admin-only">
+          <div class="card">
+            <h2>Produtos (Admin)</h2>
+            <div class="row">
+              <input id="p_id" class="input" placeholder="ID (auto)" disabled />
+              <input id="p_nome" class="input" placeholder="Nome" />
+            </div>
+            <div class="row">
+              <input id="p_cat" class="input" placeholder="Categoria" />
+              <input id="p_preco" class="input" placeholder="Preco venda" />
+            </div>
+            <div class="row">
+              <input id="p_estoque" class="input" placeholder="Estoque atual" />
+              <input id="p_min" class="input" placeholder="Estoque minimo" />
+            </div>
+            <div class="row">
+              <button id="btnSalvarProduto" class="btn primary">Salvar</button>
+              <button id="btnNovoProduto" class="btn">Novo</button>
+            </div>
+
+            <h3>Ajuste de estoque</h3>
+            <div class="row">
+              <input id="aj_id" class="input" placeholder="ID Produto" />
+              <input id="aj_qtd" class="input" placeholder="Qtd (+ entrada / - saida)" />
+            </div>
+            <div class="row">
+              <input id="aj_motivo" class="input" placeholder="Motivo" />
+              <button id="btnAjustar" class="btn primary">Aplicar</button>
+            </div>
+
+            <div class="row">
+              <input id="qProdAdmin" class="input" placeholder="Buscar..." />
+              <button id="btnBuscarAdmin" class="btn">Buscar</button>
+            </div>
+
+            <div id="prodAdminList" class="list"></div>
+            <p id="prodMsg" class="muted"></p>
+          </div>
+
+          <div class="card">
+            <h2>Clientes (Admin)</h2>
+            <div class="row">
+              <input id="c_id" class="input" placeholder="ID (auto)" disabled />
+              <input id="c_nome" class="input" placeholder="Nome" />
+            </div>
+            <div class="row">
+              <input id="c_tel" class="input" placeholder="Telefone" />
+              <input id="c_lim" class="input" placeholder="Limite fiado" />
+            </div>
+            <div class="row">
+              <input id="c_end" class="input" placeholder="Endereco (opcional)" />
+            </div>
+            <div class="row">
+              <button id="btnSalvarCliente" class="btn primary">Salvar</button>
+              <button id="btnNovoCliente" class="btn">Novo</button>
+            </div>
+
+            <div class="row">
+              <input id="qCli" class="input" placeholder="Buscar..." />
+              <button id="btnBuscarCli" class="btn">Buscar</button>
+            </div>
+
+            <div id="cliList" class="list"></div>
+            <p id="cliMsg" class="muted"></p>
+          </div>
+        </div>
+
+        <div id="tab-relatorios" class="tab-panel grid hidden admin-only">
+          <div class="card">
+            <h2>Relatorios</h2>
+
+            <h3>Vendas por periodo</h3>
+            <div class="row">
+              <input id="r_ini" class="input" placeholder="Inicio (YYYY-MM-DD)" />
+              <input id="r_fim" class="input" placeholder="Fim (YYYY-MM-DD)" />
+              <button id="btnRelVendas" class="btn primary">Gerar</button>
+            </div>
+            <div class="row">
+              <button id="btnExpVendas" class="btn">Exportar CSV (Vendas)</button>
+              <button id="btnExpFiado" class="btn">Exportar CSV (Fiado)</button>
+            </div>
+            <div class="list">
+              <div class="item"><div>Total</div><div>R$ <span id="rv_total">0.00</span></div></div>
+              <div class="item"><div>Dinheiro</div><div>R$ <span id="rv_din">0.00</span></div></div>
+              <div class="item"><div>Pix</div><div>R$ <span id="rv_pix">0.00</span></div></div>
+              <div class="item"><div>Cartao</div><div>R$ <span id="rv_car">0.00</span></div></div>
+              <div class="item"><div>Fiado</div><div>R$ <span id="rv_fia">0.00</span></div></div>
+              <div class="item"><div>Qtd vendas</div><div><span id="rv_cnt">0</span></div></div>
+            </div>
+            <p id="rv_msg" class="muted"></p>
+
+            <h3>Fiado em aberto</h3>
+            <button id="btnRelFiado" class="btn primary">Carregar</button>
+            <div class="item" style="margin-top:10px;"><div>Total em aberto</div><div>R$ <span id="rf_total">0.00</span></div></div>
+            <div id="rf_list" class="list"></div>
+
+            <h3>Estoque baixo</h3>
+            <button id="btnRelEstoque" class="btn primary">Carregar</button>
+            <div class="item" style="margin-top:10px;"><div>Qtd itens</div><div><span id="re_cnt">0</span></div></div>
+            <div id="re_list" class="list"></div>
+          </div>
+        </div>
+
+        <div id="tab-logs" class="tab-panel grid hidden admin-only">
+          <div class="card">
+            <h2>Logs (Admin)</h2>
+            <div class="row">
+              <input id="logLim" class="input" placeholder="Qtd (ex: 100)" value="100" />
+              <button id="btnLogs" class="btn primary">Carregar</button>
+              <button id="btnExpLogs" class="btn">Exportar CSV</button>
+            </div>
+            <div id="logList" class="list"></div>
+            <p id="logMsg" class="muted"></p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <?!= include('app'); ?>
+  </body>
+</html>
